@@ -17,6 +17,14 @@ export const PENDING_STATUSES = {
 };
 export const COMPLETED_STATUSES = ['APPROVED', 'READY_FOR_INSTALLATION', 'COMMISSIONED'];
 
+// The only job fields the Calendar and the client Details "Scheduled jobs" list read (see getAllSummary).
+// Add a field here before using it on those records.
+const JOB_FIELDS = ['clientName', 'scheduledDate', 'status', 'deletedAt', 'assignedTeam', 'installationNo'];
+export const JOB_SUMMARY_FIELDS = {
+    ocular: [...JOB_FIELDS, 'rnNo', 'locationAddress'],
+    install: [...JOB_FIELDS, 'ocularId', 'installationAddress']
+};
+
 export const isPendingJob = (kind, job) =>
     !!job && !job.deletedAt && (PENDING_STATUSES[kind] || []).includes(job.status);
 

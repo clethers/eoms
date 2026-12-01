@@ -3,9 +3,9 @@ import { fetchAllSalesLeads, createSalesLead, updateSalesLeadStage, bulkImportSa
 import { findExistingClients } from '../../shared/existingClients.js';
 import { getActiveProfile, getActiveProfileId } from '../../components/ActiveProfilePicker.js';
 import { openRescheduleDialog } from '../../components/RescheduleDialog.js';
-import { getAll, COLLECTIONS } from '../../services/localDb.js';
+import { getAllSummary, COLLECTIONS } from '../../services/localDb.js';
 import { formatDateTime } from '../../shared/dateFormat.js';
-import { BLOCKED_CLIENT_MESSAGE, COMPLETED_STATUSES, canRescheduleRole, isClientBlocked, isPendingJob, jobsForLead, linkedLeads, statusBlockReason } from '../../shared/reschedule.js';
+import { BLOCKED_CLIENT_MESSAGE, COMPLETED_STATUSES, JOB_SUMMARY_FIELDS, canRescheduleRole, isClientBlocked, isPendingJob, jobsForLead, linkedLeads, statusBlockReason } from '../../shared/reschedule.js';
 import { escapeHTML } from '../../shared/security.js';
 import { formatStatus } from '../../shared/statusFormatter.js';
 import { getProfiles } from '../../services/userService.js';
@@ -672,8 +672,8 @@ export default class SalesPipelineView {
         try {
             const [leads, oculars, installs] = await Promise.all([
                 fetchAllSalesLeadsIncludingArchived(),
-                getAll(COLLECTIONS.OCULAR_INSPECTIONS),
-                getAll(COLLECTIONS.INSTALLATION_RECORDS)
+                getAllSummary(COLLECTIONS.OCULAR_INSPECTIONS, JOB_SUMMARY_FIELDS.ocular),
+                getAllSummary(COLLECTIONS.INSTALLATION_RECORDS, JOB_SUMMARY_FIELDS.install)
             ]);
             const lead = leads.find(l => l.id === leadId);
             if (!lead) return;

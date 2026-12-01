@@ -1,11 +1,11 @@
-import { getAll, COLLECTIONS } from '../../services/localDb.js';
+import { getAllSummary, COLLECTIONS } from '../../services/localDb.js';
 import { escapeHTML } from '../../shared/security.js';
 import { formatStatus } from '../../shared/statusFormatter.js';
 import { btnContent } from '../../shared/icons.js';
 import { fetchAllSalesLeadsIncludingArchived } from '../../services/dataService.js';
 import { getActiveProfile } from '../../components/ActiveProfilePicker.js';
 import { openRescheduleDialog } from '../../components/RescheduleDialog.js';
-import { canRescheduleRole, isPendingJob, linkedLeads, isClientBlocked } from '../../shared/reschedule.js';
+import { JOB_SUMMARY_FIELDS, canRescheduleRole, isPendingJob, linkedLeads, isClientBlocked } from '../../shared/reschedule.js';
 
 export default class CalendarView {
     /** @param {{readOnly?: boolean}} [options] readOnly hides the Change date action. */
@@ -63,8 +63,9 @@ export default class CalendarView {
     }
 
     async loadEvents() {
-        this.oculars = await getAll(COLLECTIONS.OCULAR_INSPECTIONS, i => i.scheduledDate && !i.deletedAt);
-        this.installs = await getAll(COLLECTIONS.INSTALLATION_RECORDS, i => i.scheduledDate && !i.deletedAt);
+        const scheduled = i => i.scheduledDate && !i.deletedAt;
+        this.oculars = await getAllSummary(COLLECTIONS.OCULAR_INSPECTIONS, JOB_SUMMARY_FIELDS.ocular, scheduled);
+        this.installs = await getAllSummary(COLLECTIONS.INSTALLATION_RECORDS, JOB_SUMMARY_FIELDS.install, scheduled);
     }
 
     /** Adds "Change date" to an open event window when this user may move this job. */

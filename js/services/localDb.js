@@ -19,6 +19,9 @@ export const COLLECTIONS = {
 // EventTarget to emit change events
 export const dbEvents = new EventTarget();
 
+// Marks a partial record from getAllSummary(), which put() refuses. Enumerable, so spread / Object.assign copies keep it.
+const SUMMARY = Symbol('eoms.summaryRecord');
+
 const PAGE_SIZE = 1000;
 
 // Column types for promoted columns
@@ -248,6 +251,45 @@ export async function getAll(collection, filterFn = null) {
   return filterFn ? all.filter(filterFn) : all;
 }
 
+/**
+ * Like getAll(), but downloads only the named fields (never the whole `data` jsonb with its base64 photos).
+ * Records are read-only: they lack every other field, so put() rejects them. Re-read with get() before saving.
+ * A field that is missing or null in the database is left off the record.
+ */
+export async function getAllSummary(collection, fields, filterFn = null) {
+  const s = schemaFor(collection);
+  const columns = [s.key, 'created_at', 'updated_at'];
+  // fromRow() reads these profile values from their columns.
+  if (collection === COLLECTIONS.PROFILES) columns.push(...Object.values(s.columns).map(([column]) => column));
+  const parts = [];
+  for (const field of fields) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(field)) throw new Error(`Invalid field name: ${field}`);
+    if (field === 'ocularId' && s.columns.ocularId) {
+      // Some older records hold the whole linked inspection (photos included) here: read only its id,
+      // and take a plain id from the promoted column.
+      columns.push(s.columns.ocularId[0]);
+      parts.push('d_ocularId:data->ocularId->id');
+    } else {
+      // `->` keeps JSON types. The d_ prefix stops an alias clashing with a real column.
+      parts.push(`d_${field}:data->${field}`);
+    }
+  }
+  const select = [...columns, ...parts].join(',');
+  const rows = await fetchAllRows(() => supabase.from(s.table).select(select), collection, s.key);
+  const all = rows.map(row => {
+    const data = {};
+    for (const field of fields) {
+      let value = row[`d_${field}`];
+      if (field === 'ocularId' && s.columns.ocularId) value ??= row[s.columns.ocularId[0]];
+      if (value !== null && value !== undefined) data[field] = value;
+    }
+    const record = fromRow(collection, { ...row, data });
+    record[SUMMARY] = true;
+    return record;
+  });
+  return filterFn ? all.filter(filterFn) : all;
+}
+
 // Support getting by index
 export async function getAllByIndex(collection, indexName, key) {
   const s = schemaFor(collection);
@@ -281,6 +323,10 @@ export async function getByIndex(collection, indexName, key) {
 }
 
 export async function put(collection, record) {
+  if (record?.[SUMMARY]) {
+    // Writing a partial record would replace `data` and erase its photos and signatures.
+    throw new Error(`Cannot save a summary ${collection} record. Load the full record with get() first.`);
+  }
   const s = schemaFor(collection);
   const now = new Date().toISOString();
 
