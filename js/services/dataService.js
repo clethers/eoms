@@ -4,6 +4,10 @@ import { getCatalog } from './masterDataService.js';
 import { CANCEL_REASON_OTHER, isValidCancelReason, cancelReasonLabel } from '../shared/cancelReasons.js';
 
 import { findExistingClients } from '../shared/existingClients.js';
+import { formatDateTime } from '../shared/dateFormat.js';
+import {
+  BLOCKED_CLIENT_MESSAGE, canRescheduleRole, isClientBlocked, leadsToSync, linkedLeads, statusBlockReason, validateReschedule
+} from '../shared/reschedule.js';
 import { getActiveProfile, getActiveProfileId } from '../components/ActiveProfilePicker.js';
 
 const { COLLECTIONS, get, getAll, put, remove, getByIndex, getAllByIndex, dbEvents } = db;
@@ -137,7 +141,15 @@ export async function archiveInspection(id) {
 async function mergeWithExisting(collection, formData) {
   if (formData && formData.id) {
     const existing = await get(collection, formData.id);
-    if (existing) return Object.assign({}, existing, formData, { id: existing.id });
+    if (existing) {
+      const merged = Object.assign({}, existing, formData, { id: existing.id });
+      // A form opened before the job was rescheduled must not put the old date (or its early unlock) back.
+      if (existing.scheduledDate && formData.scheduledDate !== existing.scheduledDate) {
+        merged.scheduledDate = existing.scheduledDate;
+        merged.unlockOverride = existing.unlockOverride;
+      }
+      return merged;
+    }
   }
   return formData;
 }
@@ -533,6 +545,84 @@ export async function dispatchInstallationFromLead(leadId, teamId, installationN
   await createNotification(teamId, `New installation assigned: ${installationNo} – ${lead.name}`, '/ocular/ready');
   
   return savedInstallation;
+}
+
+// Per job kind ('ocular' | 'install'): where it lives, how it is named, and which links dispatch uses.
+const RESCHEDULE_KINDS = {
+  ocular: {
+    collection: COLLECTIONS.OCULAR_INSPECTIONS, noun: 'Inspection', resourceType: 'OCULAR',
+    refKey: 'rnNo', step: 'SITE_VISIT_SCHEDULED', link: '/ocular/assigned'
+  },
+  install: {
+    collection: COLLECTIONS.INSTALLATION_RECORDS, noun: 'Installation', resourceType: 'INSTALLATION',
+    refKey: 'installationNo', step: 'INSTALLATION_SCHEDULED', link: '/ocular/ready'
+  }
+};
+
+/**
+ * Move a pending scheduled job to a new date (Admin / Customer Care only). Resolves { record, warnings };
+ * a warning means the date was saved but a follow-up (client timeline, crew notification) failed.
+ */
+export async function rescheduleJob(kind, id, newDateTime, reason, note = '') {
+  if (!canRescheduleRole(getActiveProfile()?.role)) throw new Error('Only Admin or Customer Care can change a job date.');
+  const cfg = RESCHEDULE_KINDS[kind];
+  if (!cfg) throw new Error('Unknown job type.');
+
+  const record = await get(cfg.collection, id);
+  if (!record || record.deletedAt) throw new Error(`${cfg.noun} not found.`);
+  const statusReason = statusBlockReason(kind, record);
+  if (statusReason) throw new Error(statusReason);
+  if (!record.scheduledDate) throw new Error('This job has no scheduled date to change.');
+
+  const linked = linkedLeads(kind, record, await fetchAllSalesLeadsIncludingArchived());
+  if (isClientBlocked(linked)) throw new Error(BLOCKED_CLIENT_MESSAGE);
+
+  const cleanNote = String(note || '').trim();
+  const oldDate = record.scheduledDate;
+  const problem = validateReschedule({ newDateTime, currentDateTime: oldDate, reason, note: cleanNote });
+  if (problem) throw new Error(problem.message);
+
+  record.scheduledDate = newDateTime;
+  // An early unlock was granted for the old date: the job stays locked until the new one.
+  if (record.unlockOverride) record.unlockOverride = false;
+  const saved = await put(cfg.collection, record);
+
+  const warnings = [];
+  const ref = saved[cfg.refKey] || `#${saved.id}`;
+
+  // The client's "scheduled" step follows the job date. The stage itself does not change.
+  try {
+    for (const lead of leadsToSync(kind, saved, linked)) {
+      const step = lead.stageChecklist && lead.stageChecklist[cfg.step];
+      if (!step || !step.done) continue;
+      lead.stageChecklist = { ...lead.stageChecklist, [cfg.step]: { ...step, date: newDateTime.slice(0, 10) } };
+      await put(COLLECTIONS.SALES_LEADS, lead);
+    }
+  } catch (e) {
+    console.error('Error updating client timeline after reschedule:', e);
+    warnings.push('The new date was saved, but the client timeline could not be updated.');
+  }
+
+  if (saved.assignedTeam) {
+    try {
+      await createNotification(saved.assignedTeam, `${cfg.noun} moved to ${formatDateTime(newDateTime)}: ${ref} – ${saved.clientName || ''}`, cfg.link);
+    } catch (e) {
+      console.error('Error notifying the crew of the new date:', e);
+      warnings.push('The new date was saved, but the crew could not be notified.');
+    }
+  }
+
+  await recordAudit({
+    category: 'CUSTOMER_CARE',
+    eventType: 'RESCHEDULE_JOB',
+    resourceType: cfg.resourceType,
+    resourceId: saved.id,
+    resourceLabel: `${cfg.noun} · ${ref}`,
+    description: `${cfg.noun} ${ref} moved from ${formatDateTime(oldDate)} to ${formatDateTime(newDateTime)}. Reason: ${reason}${cleanNote ? ` - ${cleanNote}` : ''}`,
+    changesDelta: diffFields({ scheduledDate: oldDate }, saved, ['scheduledDate'])
+  });
+
+  return { record: saved, warnings };
 }
 
 export async function bulkImportSalesLeads(rows) {

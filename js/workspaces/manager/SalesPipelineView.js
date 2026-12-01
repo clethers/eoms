@@ -1,7 +1,11 @@
 import { liveRefresh } from '../../services/realtime.js';
 import { fetchAllSalesLeads, createSalesLead, updateSalesLeadStage, bulkImportSalesLeads, archiveSalesLead, restoreSalesLead, fetchAllSalesLeadsIncludingArchived, dispatchOcularFromLead, CHECKLIST_STAGES } from '../../services/dataService.js';
 import { findExistingClients } from '../../shared/existingClients.js';
-import { getActiveProfileId } from '../../components/ActiveProfilePicker.js';
+import { getActiveProfile, getActiveProfileId } from '../../components/ActiveProfilePicker.js';
+import { openRescheduleDialog } from '../../components/RescheduleDialog.js';
+import { getAll, COLLECTIONS } from '../../services/localDb.js';
+import { formatDateTime } from '../../shared/dateFormat.js';
+import { BLOCKED_CLIENT_MESSAGE, COMPLETED_STATUSES, canRescheduleRole, isClientBlocked, isPendingJob, jobsForLead, linkedLeads, statusBlockReason } from '../../shared/reschedule.js';
 import { escapeHTML } from '../../shared/security.js';
 import { formatStatus } from '../../shared/statusFormatter.js';
 import { getProfiles } from '../../services/userService.js';
@@ -100,6 +104,23 @@ function detailItem(label, val) {
     return `<div class="lead-detail"><div class="lead-detail__k">${label}</div><div class="lead-detail__v">${val || '—'}</div></div>`;
 }
 
+/** One row of the Details "Scheduled jobs" list; blockReason disables Change date, canChange=false hides it. */
+function scheduledJobHtml({ kind, job }, blockReason, canChange) {
+    const done = COMPLETED_STATUSES.includes(job.status);
+    const chip = isPendingJob(kind, job) ? 'Pending' : (done ? 'Completed' : formatStatus(job.status));
+    const buttonState = blockReason
+        ? `disabled title="${escapeHTML(blockReason)}" style="background: #e2e8f0; color: #64748b; cursor: not-allowed;"`
+        : 'style="background: var(--brand-blue); color: white;"';
+    return `<div style="display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; justify-content: space-between; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.6rem 0.75rem; margin-top: 0.5rem;">
+        <div>
+            <strong>${kind === 'ocular' ? 'Inspection' : 'Installation'}</strong><br>
+            ${escapeHTML(formatDateTime(job.scheduledDate))}<br>
+            <span style="background: ${done ? '#d1fae5' : '#e2e8f0'}; padding: 0.1rem 0.5rem; border-radius: 4px; font-size: 0.8rem;">${escapeHTML(chip)}</span>
+        </div>
+        ${canChange ? `<button type="button" class="btn-sm" data-reschedule="${kind}" data-job-id="${Number(job.id)}" ${buttonState}>${btnContent('pencil', 'Change date')}</button>` : ''}
+    </div>`;
+}
+
 /** Units linked through parentLeadId: the parent, its other children, or this lead's own children (links only, no matching). */
 function relatedUnits(lead, all) {
     const root = lead.parentLeadId || lead.id;
@@ -124,7 +145,8 @@ function detailsModalHtml(l, related = []) {
             ${detailItem('Created', escapeHTML(created))}
         </div>
         ${related.length ? `<div class="lead-details__section"><div class="lead-detail__k">Other units for this client</div><ul>${related.map(r => `<li>${escapeHTML(r.clientId || '—')} · ${escapeHTML(formatStatus(r.stage))}</li>`).join('')}</ul></div>` : ''}
-        <div class="lead-details__section"><div class="lead-detail__k">Progress</div>${timelineHtml(l)}</div>
+        <div class="lead-details__section" id="lead-details-jobs" hidden></div>
+        <div class="lead-details__section" id="lead-details-progress"><div class="lead-detail__k">Progress</div>${timelineHtml(l)}</div>
         <div class="lead-details__grid">
             ${detailItem('Remarks', linkify(l.remarks) && `<div class="lead-remarks">${linkify(l.remarks)}</div>`)}
             ${detailItem('Follow-up 1', linkify(l.followUp1) && `<div class="lead-remarks">${linkify(l.followUp1)}</div>`)}
@@ -617,7 +639,7 @@ export default class SalesPipelineView {
                 return;
             }
             if (e.key === 'Tab') {
-                const focusable = Array.from(dialog.querySelectorAll(focusableSelector));
+                const focusable = Array.from(dialog.querySelectorAll(focusableSelector)).filter(el => !el.disabled);
                 if (focusable.length === 0) return;
                 const first = focusable[0], last = focusable[focusable.length - 1];
                 if (e.shiftKey && document.activeElement === first) {
@@ -640,6 +662,56 @@ export default class SalesPipelineView {
 
         document.body.appendChild(modal);
         dialog.focus();
+        this.loadScheduledJobs(modal, id);
+    }
+
+    /** Fills the Details "Scheduled jobs" list from fresh records (also used after a date change). */
+    async loadScheduledJobs(modal, leadId) {
+        const section = modal.querySelector('#lead-details-jobs');
+        const heading = '<div class="lead-detail__k">Scheduled jobs</div>';
+        try {
+            const [leads, oculars, installs] = await Promise.all([
+                fetchAllSalesLeadsIncludingArchived(),
+                getAll(COLLECTIONS.OCULAR_INSPECTIONS),
+                getAll(COLLECTIONS.INSTALLATION_RECORDS)
+            ]);
+            const lead = leads.find(l => l.id === leadId);
+            if (!lead) return;
+
+            // Keep the timeline and the cached row current (Edit saves the checklist from this.allLeads).
+            const cached = (this.allLeads || []).findIndex(l => l.id === leadId);
+            if (cached !== -1) this.allLeads[cached] = lead;
+            modal.querySelector('#lead-details-progress').innerHTML = `<div class="lead-detail__k">Progress</div>${timelineHtml(lead)}`;
+
+            const jobs = jobsForLead(leadId, oculars, installs, leads);
+            const canChange = canRescheduleRole(getActiveProfile()?.role);
+            section.hidden = jobs.length === 0;
+            section.innerHTML = heading + jobs.map(entry => {
+                const clientBlocked = isClientBlocked([lead]) || isClientBlocked(linkedLeads(entry.kind, entry.job, leads));
+                const reason = statusBlockReason(entry.kind, entry.job) || (clientBlocked ? BLOCKED_CLIENT_MESSAGE : '');
+                return scheduledJobHtml(entry, reason, canChange);
+            }).join('');
+
+            section.querySelectorAll('[data-reschedule]').forEach(btn => btn.addEventListener('click', () => {
+                const kind = btn.dataset.reschedule;
+                const jobId = Number(btn.dataset.jobId);
+                const { job } = jobs.find(j => j.kind === kind && Number(j.job.id) === jobId);
+                openRescheduleDialog({
+                    kind,
+                    job,
+                    triggerEl: btn,
+                    onSaved: async () => {
+                        await this.loadScheduledJobs(modal, leadId);
+                        const fresh = modal.querySelector(`[data-reschedule="${kind}"][data-job-id="${jobId}"]`);
+                        if (fresh) fresh.focus();
+                    }
+                });
+            }));
+        } catch (e) {
+            console.error('Failed to load scheduled jobs:', e);
+            section.hidden = false;
+            section.innerHTML = heading + '<p style="color: #b91c1c;">Could not load the scheduled jobs. Close and open Details again.</p>';
+        }
     }
 
     /** CRM Profile modal: view/edit every Excel field plus the progress checklist. */

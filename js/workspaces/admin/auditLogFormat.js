@@ -17,6 +17,7 @@ const EVENT_LABELS = {
     APPROVE: 'Inspection approved',
     REJECT: 'Inspection rejected',
     UPDATE_STATUS: 'Status changed',
+    RESCHEDULE_JOB: 'Date changed',
     UPDATE_USER: 'User updated',
     CREATE_USER: 'User added',
     REMOVE_USER: 'User removed',

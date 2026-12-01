@@ -2,9 +2,13 @@ import { getAll, COLLECTIONS } from '../../services/localDb.js';
 import { escapeHTML } from '../../shared/security.js';
 import { formatStatus } from '../../shared/statusFormatter.js';
 import { btnContent } from '../../shared/icons.js';
+import { fetchAllSalesLeadsIncludingArchived } from '../../services/dataService.js';
+import { getActiveProfile } from '../../components/ActiveProfilePicker.js';
+import { openRescheduleDialog } from '../../components/RescheduleDialog.js';
+import { canRescheduleRole, isPendingJob, linkedLeads, isClientBlocked } from '../../shared/reschedule.js';
 
 export default class CalendarView {
-    /** @param {{readOnly?: boolean}} [options] The calendar has no edit actions today; the flag is kept for parity. */
+    /** @param {{readOnly?: boolean}} [options] readOnly hides the Change date action. */
     constructor({ readOnly = false } = {}) {
         this.readOnly = readOnly;
         const today = new Date();
@@ -49,14 +53,48 @@ export default class CalendarView {
         });
 
         try {
-            this.oculars = await getAll(COLLECTIONS.OCULAR_INSPECTIONS, i => i.scheduledDate && !i.deletedAt);
-            this.installs = await getAll(COLLECTIONS.INSTALLATION_RECORDS, i => i.scheduledDate && !i.deletedAt);
+            await this.loadEvents();
             this.renderGrid();
         } catch(e) {
             this.container.querySelector('#calendar-container').innerHTML = `<p style="color:red">Error loading calendar: ${e.message}</p>`;
         }
         
         return this.container;
+    }
+
+    async loadEvents() {
+        this.oculars = await getAll(COLLECTIONS.OCULAR_INSPECTIONS, i => i.scheduledDate && !i.deletedAt);
+        this.installs = await getAll(COLLECTIONS.INSTALLATION_RECORDS, i => i.scheduledDate && !i.deletedAt);
+    }
+
+    /** Adds "Change date" to an open event window when this user may move this job. */
+    async addChangeDateButton(modal, type, event) {
+        if (this.readOnly || !canRescheduleRole(getActiveProfile()?.role) || !isPendingJob(type, event)) return;
+        try {
+            const leads = await fetchAllSalesLeadsIncludingArchived();
+            if (isClientBlocked(linkedLeads(type, event, leads)) || !modal.isConnected) return null;
+        } catch (e) {
+            console.error('Failed to check the client before offering Change date:', e);
+            return null;
+        }
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.style.cssText = 'background: var(--brand-blue); color: white; border-radius: 4px;';
+        btn.innerHTML = btnContent('pencil', 'Change date');
+        btn.addEventListener('click', () => openRescheduleDialog({
+            kind: type,
+            job: event,
+            triggerEl: btn,
+            onSaved: async (record) => {
+                await this.loadEvents();
+                this.renderGrid();
+                modal.remove();
+                const newButton = await this.showEventDetails(type, record);
+                if (newButton) newButton.focus();
+            }
+        }));
+        modal.querySelector('.modal-actions').appendChild(btn);
+        return btn;
     }
 
     renderGrid() {
@@ -177,5 +215,7 @@ export default class CalendarView {
         modal.addEventListener('click', (e) => {
             if (e.target === modal) document.body.removeChild(modal);
         });
+
+        return this.addChangeDateButton(modal, type, event);
     }
 }
