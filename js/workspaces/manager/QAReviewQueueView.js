@@ -1,7 +1,7 @@
 import { liveRefresh } from '../../services/realtime.js';
 import { fetchPendingQAInspections, updateInspectionStatus } from '../../services/dataService.js';
 import { getActiveProfileId } from '../../components/ActiveProfilePicker.js';
-import { buildInspectionSummaryHtml } from '../../shared/inspectionSummary.js';
+import { showInspectionSummary } from '../../shared/inspectionSummary.js';
 import { escapeHTML } from '../../shared/security.js';
 import { btnContent } from '../../shared/icons.js';
 import { formatStatus } from '../../shared/statusFormatter.js';
@@ -77,10 +77,9 @@ export default class QAReviewQueueView {
                 btn.addEventListener('click', async (e) => {
                     const id = parseInt(e.target.dataset.id, 10);
                     const action = e.target.dataset.action;
-                    const item = items.find(x => x.id === id);
 
                     if (action === 'preview') {
-                        previewContent.innerHTML = buildInspectionSummaryHtml(item);
+                        showInspectionSummary(previewContent, id);
                         previewModal.style.display = 'block';
                         return;
                     }

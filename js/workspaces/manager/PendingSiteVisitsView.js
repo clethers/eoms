@@ -1,6 +1,7 @@
 import { formatDateTime } from '../../shared/dateFormat.js';
 import { liveRefresh } from '../../services/realtime.js';
-import { getAll, COLLECTIONS } from '../../services/localDb.js';
+import { get, getAllSummary, COLLECTIONS } from '../../services/localDb.js';
+import { OCULAR_LIST_FIELDS, saveOcularInspection } from '../../services/dataService.js';
 import { escapeHTML } from '../../shared/security.js';
 import { formatStatus } from '../../shared/statusFormatter.js';
 import { btnContent } from '../../shared/icons.js';
@@ -28,7 +29,7 @@ export default class PendingSiteVisitsView {
 
     async loadVisits(container) {
         try {
-            const inspections = await getAll(COLLECTIONS.OCULAR_INSPECTIONS, item => 
+            const inspections = await getAllSummary(COLLECTIONS.OCULAR_INSPECTIONS, OCULAR_LIST_FIELDS, item => 
                 !item.deletedAt && (item.status === 'ASSIGNED_PENDING_INSPECTION' || item.status === 'PENDING_QA')
             );
             inspections.sort((a, b) => b.id - a.id);
@@ -71,13 +72,17 @@ export default class PendingSiteVisitsView {
             container.querySelectorAll('.unlock-btn').forEach(btn => {
                 btn.addEventListener('click', async (e) => {
                     const id = parseInt(e.target.dataset.id, 10);
-                    const item = inspections.find(x => x.id === id);
-                    if (item && confirm('Are you sure you want to unlock this inspection early? The operations team will be able to start it immediately.')) {
-                        item.unlockOverride = true;
+                    if (confirm('Are you sure you want to unlock this inspection early? The operations team will be able to start it immediately.')) {
                         try {
-                            // saveOcularInspection is needed, we will import it
-                            const { saveOcularInspection } = await import('../../services/dataService.js');
-                            await saveOcularInspection(item);
+                            // The list row is partial and may be out of date: change the current full record.
+                            const record = await get(COLLECTIONS.OCULAR_INSPECTIONS, id);
+                            if (!record || record.deletedAt || record.status !== 'ASSIGNED_PENDING_INSPECTION') {
+                                alert('This inspection is no longer pending, so it was not unlocked.');
+                                this.loadVisits(container);
+                                return;
+                            }
+                            record.unlockOverride = true;
+                            await saveOcularInspection(record);
                             this.loadVisits(container);
                         } catch (err) {
                             alert('Error unlocking: ' + err.message);

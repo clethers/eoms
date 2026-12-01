@@ -75,7 +75,9 @@ export default class InstallationFormView {
                 btn.addEventListener('click', async (e) => {
                     try {
                         const idx = parseInt(e.target.dataset.idx, 10);
-                        this.installationRecord = this.readyInstallations[idx];
+                        // The list row is partial: load the full record before starting its report.
+                        this.installationRecord = await get(COLLECTIONS.INSTALLATION_RECORDS, this.readyInstallations[idx].id);
+                        if (!this.installationRecord) throw new Error('Installation record not found.');
                         
                         let safeOcularId = this.installationRecord.ocularId;
                         if (typeof safeOcularId === 'object' && safeOcularId !== null) {

@@ -48,6 +48,27 @@ function renderDetailSections(item) {
     return parts.join('');
 }
 
+const latestRequest = new WeakMap();
+
+/**
+ * Show the summary behind a list row in `target`. List rows have no photos or signatures, so the full record is
+ * loaded first; a slower earlier click never replaces a later one. `extraHtml(record)` is appended.
+ */
+export async function showInspectionSummary(target, id, extraHtml = () => '') {
+    const request = (latestRequest.get(target) || 0) + 1;
+    latestRequest.set(target, request);
+    target.innerHTML = '<p>Loading...</p>';
+    let html;
+    try {
+        const { COLLECTIONS, get } = await import('../services/localDb.js');
+        const record = await get(COLLECTIONS.OCULAR_INSPECTIONS, id);
+        html = record ? buildInspectionSummaryHtml(record) + extraHtml(record) : '<p>Inspection record not found.</p>';
+    } catch (e) {
+        html = `<p style="color:red">Error: ${escapeHTML(e.message)}</p>`;
+    }
+    if (latestRequest.get(target) === request) target.innerHTML = html;
+}
+
 export function buildInspectionSummaryHtml(item) {
     if (!item) return '<p>No data available</p>';
 

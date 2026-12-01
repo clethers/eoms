@@ -57,8 +57,7 @@ export default class ClientDirectoryView {
             container.querySelectorAll('.print-btn').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     const id = parseInt(e.target.dataset.id, 10);
-                    const record = inspections.find(ins => ins.id === id);
-                    if (record) printOcularCertificate(record);
+                    printOcularCertificate(id);
                 });
             });
 

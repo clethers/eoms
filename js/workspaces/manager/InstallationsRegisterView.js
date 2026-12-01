@@ -72,8 +72,7 @@ export default class InstallationsRegisterView {
             container.querySelectorAll('.print-btn').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     const id = parseInt(e.target.dataset.id, 10);
-                    const record = installations.find(ins => ins.id === id);
-                    if (record) printInstallationRegister(record);
+                    printInstallationRegister(id);
                 });
             });
         } catch (e) {

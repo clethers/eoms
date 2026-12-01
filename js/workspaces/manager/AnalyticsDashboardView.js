@@ -1,4 +1,4 @@
-import { getAll, COLLECTIONS } from '../../services/localDb.js';
+import { getAll, getAllSummary, COLLECTIONS } from '../../services/localDb.js';
 import { getCatalog } from '../../services/masterDataService.js';
 import { formatStatus } from '../../shared/statusFormatter.js';
 import { escapeHTML } from '../../shared/security.js';
@@ -33,8 +33,7 @@ export default class AnalyticsDashboardView {
     async loadDashboard(container) {
         try {
             const leads = await getAll(COLLECTIONS.SALES_LEADS);
-            const oculars = await getAll(COLLECTIONS.OCULAR_INSPECTIONS);
-            const installs = await getAll(COLLECTIONS.INSTALLATION_RECORDS);
+            const installs = await getAllSummary(COLLECTIONS.INSTALLATION_RECORDS, ['status']);
             const catalog = await getCatalog();
 
             // Calculate KPIs

@@ -638,18 +638,26 @@ async function openAndPrint(buildHtml) {
     }
 }
 
-export function printOcularCertificate(record) {
-    return openAndPrint(() => buildOcularCertificateHtml(record));
+// Lists hold partial records, so printing takes an id and loads the full record (photos, signatures) itself.
+export function printOcularCertificate(id) {
+    return openAndPrint(async () => {
+        const { COLLECTIONS, get } = await import('../services/localDb.js');
+        const record = await get(COLLECTIONS.OCULAR_INSPECTIONS, id);
+        if (!record) throw new Error('Inspection record not found.');
+        return buildOcularCertificateHtml(record);
+    });
 }
 
-export function printInstallationRegister(record) {
+export function printInstallationRegister(id) {
     return openAndPrint(async () => {
+        const { COLLECTIONS, get } = await import('../services/localDb.js');
+        const record = await get(COLLECTIONS.INSTALLATION_RECORDS, id);
+        if (!record) throw new Error('Installation record not found.');
         let ocular = null;
-        let ocularId = record && record.ocularId;
+        let ocularId = record.ocularId;
         if (ocularId && typeof ocularId === 'object') ocularId = ocularId.id;
         if (ocularId) {
             try {
-                const { COLLECTIONS, get } = await import('../services/localDb.js');
                 ocular = (await get(COLLECTIONS.OCULAR_INSPECTIONS, ocularId)) || null;
             } catch (err) {
                 console.warn('Could not load linked ocular record for certificate:', err);

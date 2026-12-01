@@ -1,7 +1,7 @@
 import { formatDateTime } from '../../shared/dateFormat.js';
 import { fetchMySubmittedInspections } from '../../services/dataService.js';
 import { getActiveProfileId } from '../../components/ActiveProfilePicker.js';
-import { buildInspectionSummaryHtml } from '../../shared/inspectionSummary.js';
+import { showInspectionSummary } from '../../shared/inspectionSummary.js';
 import { escapeHTML } from '../../shared/security.js';
 import { navigateTo } from '../../components/Router.js';
 import { formatStatus } from '../../shared/statusFormatter.js';
@@ -64,10 +64,9 @@ export default class HistoryView {
                     const item = items.find(x => x.id === id);
                     
                     if (btn.dataset.action === 'preview') {
-                        previewContent.innerHTML = buildInspectionSummaryHtml(item);
-                        if (item.qaNotes) {
-                            previewContent.innerHTML += `<div style="margin-top: 1rem; padding: 1rem; background: #fef2f2; border: 1px solid #fca5a5;"><strong>Reviewer Notes:</strong> ${escapeHTML(item.qaNotes)}</div>`;
-                        }
+                        showInspectionSummary(previewContent, id, record => record.qaNotes
+                            ? `<div style="margin-top: 1rem; padding: 1rem; background: #fef2f2; border: 1px solid #fca5a5;"><strong>Reviewer Notes:</strong> ${escapeHTML(record.qaNotes)}</div>`
+                            : '');
                         previewModal.style.display = 'block';
                     } else if (btn.dataset.action === 'edit') {
                         sessionStorage.setItem('currentOcularDraftId', id);

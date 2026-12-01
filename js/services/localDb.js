@@ -257,6 +257,17 @@ export async function getAll(collection, filterFn = null) {
  * A field that is missing or null in the database is left off the record.
  */
 export async function getAllSummary(collection, fields, filterFn = null) {
+  const all = await fetchSummaries(collection, fields);
+  return filterFn ? all.filter(filterFn) : all;
+}
+
+/** Like getAllByIndex(), but returns summary records (see getAllSummary). */
+export async function getAllSummaryByIndex(collection, indexName, key, fields) {
+  if (key === undefined) return getAllSummary(collection, fields);
+  return fetchSummaries(collection, fields, indexFilter(collection, indexName, key));
+}
+
+async function fetchSummaries(collection, fields, where = q => q) {
   const s = schemaFor(collection);
   const columns = [s.key, 'created_at', 'updated_at'];
   // fromRow() reads these profile values from their columns.
@@ -275,8 +286,8 @@ export async function getAllSummary(collection, fields, filterFn = null) {
     }
   }
   const select = [...columns, ...parts].join(',');
-  const rows = await fetchAllRows(() => supabase.from(s.table).select(select), collection, s.key);
-  const all = rows.map(row => {
+  const rows = await fetchAllRows(() => where(supabase.from(s.table).select(select)), collection, s.key);
+  return rows.map(row => {
     const data = {};
     for (const field of fields) {
       let value = row[`d_${field}`];
@@ -287,23 +298,21 @@ export async function getAllSummary(collection, fields, filterFn = null) {
     record[SUMMARY] = true;
     return record;
   });
-  return filterFn ? all.filter(filterFn) : all;
+}
+
+// Narrows a select to the rows whose promoted column for `indexName` equals `key`.
+function indexFilter(collection, indexName, key) {
+  const [column, type] = resolveIndexColumn(collection, indexName);
+  const value = coerce(key, type);
+  return q => (value === null ? q.is(column, null) : q.eq(column, value));
 }
 
 // Support getting by index
 export async function getAllByIndex(collection, indexName, key) {
   const s = schemaFor(collection);
   if (key === undefined) return getAll(collection);
-  const [column, type] = resolveIndexColumn(collection, indexName);
-  const value = coerce(key, type);
-  const rows = await fetchAllRows(
-    () => {
-      const q = supabase.from(s.table).select('*');
-      return value === null ? q.is(column, null) : q.eq(column, value);
-    },
-    collection,
-    s.key
-  );
+  const where = indexFilter(collection, indexName, key);
+  const rows = await fetchAllRows(() => where(supabase.from(s.table).select('*')), collection, s.key);
   return rows.map(r => fromRow(collection, r));
 }
 

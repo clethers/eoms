@@ -10,7 +10,14 @@ import {
 } from '../shared/reschedule.js';
 import { getActiveProfile, getActiveProfileId } from '../components/ActiveProfilePicker.js';
 
-const { COLLECTIONS, get, getAll, put, remove, getByIndex, getAllByIndex, dbEvents } = db;
+const { COLLECTIONS, get, getAll, getAllSummary, getAllSummaryByIndex, put, remove, getByIndex, getAllByIndex, dbEvents } = db;
+
+// The only fields job lists read, so they never download photos or signatures (see getAllSummary). Add a field
+// here before using it on a listed record, and load the full record with get() before opening, printing or saving one.
+export const OCULAR_LIST_FIELDS = ['clientName', 'rnNo', 'status', 'assignedTeam', 'createdBy', 'deletedAt',
+  'scheduledDate', 'unlockOverride', 'locationAddress', 'dateTime', 'qaNotes'];
+const INSTALL_LIST_FIELDS = ['clientName', 'installationNo', 'status', 'assignedTeam', 'createdBy', 'deletedAt',
+  'scheduledDate', 'ocularId', 'dateTime'];
 
 // -- Operations job scoping --
 // An Operations user only sees jobs dispatched to them (assignedTeam = their profile id)
@@ -54,7 +61,7 @@ export async function fetchReadyInspections(teamId = null) {
 }
 
 export async function fetchPendingInstallations(teamId = null) {
-  const items = await getAll(COLLECTIONS.INSTALLATION_RECORDS, (item) => {
+  const items = await getAllSummary(COLLECTIONS.INSTALLATION_RECORDS, INSTALL_LIST_FIELDS, (item) => {
     let match = item.status === 'ASSIGNED_PENDING_INSTALLATION' && !item.deletedAt;
     if (teamId) {
       match = match && sameId(item.assignedTeam, teamId);
@@ -72,18 +79,18 @@ export async function fetchAssignedInspections(teamId) {
 }
 
 export async function fetchAllAssignedInspections() {
-  const items = await getAll(COLLECTIONS.OCULAR_INSPECTIONS, (item) =>
+  const items = await getAllSummary(COLLECTIONS.OCULAR_INSPECTIONS, OCULAR_LIST_FIELDS, (item) =>
     item.status === 'ASSIGNED_PENDING_INSPECTION' && !item.deletedAt
   );
   return scopeToActiveUser(items);
 }
 
 export async function fetchPendingQAInspections() {
-  return getAllByIndex(COLLECTIONS.OCULAR_INSPECTIONS, 'status', 'PENDING_QA');
+  return getAllSummaryByIndex(COLLECTIONS.OCULAR_INSPECTIONS, 'status', 'PENDING_QA', OCULAR_LIST_FIELDS);
 }
 
 export async function fetchMySubmittedInspections(profileId) {
-  const items = await getAllByIndex(COLLECTIONS.OCULAR_INSPECTIONS, 'createdBy', profileId);
+  const items = await getAllSummaryByIndex(COLLECTIONS.OCULAR_INSPECTIONS, 'createdBy', profileId, OCULAR_LIST_FIELDS);
   return scopeToActiveUser(items);
 }
 
@@ -122,7 +129,7 @@ export async function assignInspectionTeam(id, teamId) {
 }
 
 export async function fetchAllInspections() {
-  return getAll(COLLECTIONS.OCULAR_INSPECTIONS, item => !item.deletedAt);
+  return getAllSummary(COLLECTIONS.OCULAR_INSPECTIONS, OCULAR_LIST_FIELDS, item => !item.deletedAt);
 }
 
 export async function fetchFullInspectionByRnNo(rnNo) {
@@ -180,7 +187,7 @@ export async function fetchInstallationByOcularId(ocularId) {
 }
 
 export async function fetchAllInstallations() {
-  return getAll(COLLECTIONS.INSTALLATION_RECORDS);
+  return getAllSummary(COLLECTIONS.INSTALLATION_RECORDS, INSTALL_LIST_FIELDS);
 }
 
 export async function saveInstallationRecord(formData) {
@@ -635,8 +642,8 @@ export async function bulkImportSalesLeads(rows) {
 
 export async function fetchDashboardMetrics() {
   const [inspections, installations, tickets, leads] = await Promise.all([
-    getAll(COLLECTIONS.OCULAR_INSPECTIONS),
-    getAll(COLLECTIONS.INSTALLATION_RECORDS),
+    getAllSummary(COLLECTIONS.OCULAR_INSPECTIONS, ['status', 'deletedAt']),
+    getAllSummary(COLLECTIONS.INSTALLATION_RECORDS, []), // only counted
     getAll(COLLECTIONS.SUPPORT_TICKETS),
     getAll(COLLECTIONS.SALES_LEADS)
   ]);
